@@ -1080,3 +1080,17 @@ button:focus-visible, input:focus-visible, a:focus-visible, select:focus-visible
 @media (prefers-reduced-motion: reduce) {
   body::after { animation: none; }
 }
+/* Bank accounts */
+.account-picker { display: flex; gap: 8px; margin-bottom: 11px; }
+.account-picker .form-input { flex: 1; min-width: 0; }
+.account-add-button, .account-save-button { display: inline-flex; align-items: center; gap: 4px; height: 40px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: 9px; background: transparent; color: var(--accent); font: 600 12px/1 "Manrope", sans-serif; cursor: pointer; white-space: nowrap; transition: border-color 140ms, background 140ms; }
+.account-add-button:hover:not(:disabled), .account-save-button:hover:not(:disabled) { border-color: var(--accent); background: var(--accent-pale); }
+.account-add-button:disabled, .account-save-button:disabled { cursor: not-allowed; opacity: .55; }
+.account-new-row { display: flex; gap: 8px; margin: -3px 0 11px; }
+.account-new-row .form-input { flex: 1; min-width: 0; }
+.accounts-strip { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+.account-chip { display: flex; flex-direction: column; gap: 3px; min-width: 150px; padding: 11px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--card-bg); }
+.account-chip-name { color: var(--text-soft); font-size: 11px; font-weight: 600; }
+.account-chip-balance { color: var(--text); font-size: 15px; font-weight: 650; }
+.account-chip-balance.negative { color: var(--red); }
+.account-tag { display: inline-block; padding: 3px 8px; border-radius: 999px; background: var(--accent-pale); color: var(--accent-dark); font-size: 11px; font-weight: 600; white-space: nowrap; }

@@ -36,9 +36,17 @@ import {
   X,
 } from "lucide-react";
 
+type Account = {
+  id: string;
+  user_id: string;
+  name: string;
+  created_at: string;
+};
+
 type BalanceEntry = {
   id: string;
   user_id: string;
+  account_id: string | null;
   amount: number;
   note: string | null;
   recorded_at: string;
@@ -47,7 +55,17 @@ type BalanceEntry = {
 
 type DateRange = "3D" | "7D" | "30D" | "90D" | "6M" | "1Y" | "ALL";
 type Notice = { kind: "success" | "error"; message: string };
-type BalanceDraft = { amount: string; negative: boolean; note: string; recordedAt: string };
+type BalanceDraft = {
+  amount: string;
+  negative: boolean;
+  note: string;
+  recordedAt: string;
+  /** null = use the default (last used) account; "" = unassigned (legacy entry). */
+  accountId: string | null;
+};
+type TimelineEntry = BalanceEntry & { total: number };
+
+const ENTRY_COLUMNS = "id, user_id, account_id, amount, note, recorded_at, created_at";
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
@@ -136,6 +154,7 @@ function getDraft(entry?: BalanceEntry): BalanceDraft {
   return {
     amount: entry ? Math.abs(entry.amount).toFixed(2) : "",
     negative: entry ? entry.amount < 0 : false,
+    accountId: entry ? entry.account_id ?? "" : null,
     note: entry?.note ?? "",
     recordedAt: toLocalDateTimeValue(entry ? new Date(entry.recorded_at) : new Date()),
   };
@@ -145,6 +164,9 @@ function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(Boolean(supabase));
   const [entries, setEntries] = useState<BalanceEntry[]>([]);
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [newAccountOpen, setNewAccountOpen] = useState(false);
+  const [newAccountName, setNewAccountName] = useState("");
   const [entriesLoading, setEntriesLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [range, setRange] = useState<DateRange>("30D");
@@ -190,6 +212,7 @@ function App() {
   useEffect(() => {
     if (!user || !supabase) {
       setEntries([]);
+      setAccounts([]);
       setEntriesLoading(false);
       return;
     }
@@ -197,8 +220,21 @@ function App() {
     let active = true;
     setEntriesLoading(true);
     void supabase
+      .from("accounts")
+      .select("id, user_id, name, created_at")
+      .order("created_at", { ascending: true })
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) {
+          setNotice({ kind: "error", message: `Couldn't load your accounts: ${error.message}` });
+          setAccounts([]);
+        } else {
+          setAccounts((data ?? []) as Account[]);
+        }
+      });
+    void supabase
       .from("balance_history")
-      .select("id, user_id, amount, note, recorded_at, created_at")
+      .select(ENTRY_COLUMNS)
       .order("recorded_at", { ascending: true })
       .order("created_at", { ascending: true })
       .order("id", { ascending: true })
@@ -233,26 +269,66 @@ function App() {
       ),
     [entries],
   );
-  const latest = orderedEntries.at(-1) ?? null;
-  const previous = orderedEntries.at(-2) ?? null;
-  const change = latest && previous ? latest.amount - previous.amount : null;
-  const highest = orderedEntries.length
-    ? orderedEntries.reduce((value, entry) => Math.max(value, entry.amount), -Infinity)
+  // Every entry is a snapshot of one account. The overall balance after an
+  // entry is the sum of each account's most recent snapshot at that point.
+  const timeline = useMemo<TimelineEntry[]>(() => {
+    const balances = new Map<string, number>();
+    return orderedEntries.map((entry) => {
+      balances.set(entry.account_id ?? "", entry.amount);
+      let total = 0;
+      balances.forEach((value) => {
+        total += value;
+      });
+      return { ...entry, total: Math.round(total * 100) / 100 };
+    });
+  }, [orderedEntries]);
+  const accountNames = useMemo(
+    () => new Map(accounts.map((account) => [account.id, account.name])),
+    [accounts],
+  );
+  const accountLabel = (accountId: string | null) =>
+    accountId ? accountNames.get(accountId) ?? "Unknown account" : "Unassigned";
+  const accountBalances = useMemo(() => {
+    const latestByAccount = new Map<string, number>();
+    orderedEntries.forEach((entry) => latestByAccount.set(entry.account_id ?? "", entry.amount));
+    const rows = accounts.map((account) => ({
+      id: account.id,
+      name: account.name,
+      balance: latestByAccount.get(account.id) ?? null,
+    }));
+    if (latestByAccount.has("")) {
+      rows.push({ id: "", name: "Unassigned", balance: latestByAccount.get("") ?? null });
+    }
+    return rows;
+  }, [accounts, orderedEntries]);
+  // The account used for the most recently added entry becomes the default.
+  const defaultAccountId = useMemo(() => {
+    const lastUsed = entries
+      .filter((entry) => entry.account_id && accountNames.has(entry.account_id))
+      .sort((a, b) => compareTimestamps(b.created_at, a.created_at) || b.id.localeCompare(a.id))[0];
+    return lastUsed?.account_id ?? accounts[0]?.id ?? "";
+  }, [entries, accounts, accountNames]);
+  const selectedAccountId = draft.accountId ?? defaultAccountId;
+  const latest = timeline.at(-1) ?? null;
+  const previous = timeline.at(-2) ?? null;
+  const change = latest && previous ? latest.total - previous.total : null;
+  const highest = timeline.length
+    ? timeline.reduce((value, entry) => Math.max(value, entry.total), -Infinity)
     : null;
-  const lowest = orderedEntries.length
-    ? orderedEntries.reduce((value, entry) => Math.min(value, entry.amount), Infinity)
+  const lowest = timeline.length
+    ? timeline.reduce((value, entry) => Math.min(value, entry.total), Infinity)
     : null;
   const rangeStart = getRangeStart(range);
   const historyStart = getRangeStart(historyRange);
-  const periodEntries = orderedEntries.filter(
+  const periodEntries = timeline.filter(
     (entry) => rangeStart === null || new Date(entry.recorded_at).getTime() >= rangeStart,
   );
   const periodChange =
     periodEntries.length > 1
-      ? periodEntries.at(-1)!.amount - periodEntries[0].amount
+      ? periodEntries.at(-1)!.total - periodEntries[0].total
       : null;
 
-  const matchingEntries = [...orderedEntries]
+  const matchingEntries = [...timeline]
     .reverse()
     .filter((entry) => {
       const value = query.trim().toLowerCase();
@@ -261,6 +337,7 @@ function App() {
       const matchesQuery =
         !value ||
         (entry.note ?? "").toLowerCase().includes(value) ||
+        accountLabel(entry.account_id).toLowerCase().includes(value) ||
         formatAmount(entry.amount).toLowerCase().includes(value) ||
         entry.amount.toFixed(2).includes(value);
       return matchesDate && matchesQuery;
@@ -342,6 +419,11 @@ function App() {
       });
       return;
     }
+    const accountId = selectedAccountId;
+    if (!accountId && !(editing && editing.account_id === null)) {
+      setNotice({ kind: "error", message: "Choose a bank account, or add one first." });
+      return;
+    }
     const recordedAt = new Date(draft.recordedAt);
     if (!draft.recordedAt || Number.isNaN(recordedAt.getTime())) {
       setNotice({ kind: "error", message: "Choose a valid date and time for this entry." });
@@ -351,6 +433,7 @@ function App() {
     setBusy(true);
     setNotice(null);
     const entryData = {
+      account_id: accountId || null,
       amount,
       note: draft.note.trim() || null,
       recorded_at: recordedAt.toISOString(),
@@ -362,12 +445,12 @@ function App() {
             .update(entryData)
             .eq("id", editing.id)
             .eq("user_id", user.id)
-            .select("id, user_id, amount, note, recorded_at, created_at")
+            .select(ENTRY_COLUMNS)
             .single()
         : await supabase.from("balance_history").insert({
             ...entryData,
             user_id: user.id,
-          }).select("id, user_id, amount, note, recorded_at, created_at").single();
+          }).select(ENTRY_COLUMNS).single();
       if (result.error) throw result.error;
       const savedEntry = { ...result.data, amount: Number(result.data.amount) } as BalanceEntry;
       setEntries((current) =>
@@ -383,6 +466,36 @@ function App() {
       });
     } catch (error) {
       setNotice({ kind: "error", message: `Couldn't save this entry: ${safeErrorMessage(error)}` });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function createAccount() {
+    if (!supabase || !user || busy) return;
+    const name = newAccountName.trim().replace(/\s+/g, " ");
+    if (!name || name.length > 60) {
+      setNotice({ kind: "error", message: "Give the account a name of up to 60 characters." });
+      return;
+    }
+    setBusy(true);
+    setNotice(null);
+    try {
+      const { data, error } = await supabase
+        .from("accounts")
+        .insert({ user_id: user.id, name })
+        .select("id, user_id, name, created_at")
+        .single();
+      if (error) {
+        throw error.code === "23505" ? new Error(`You already have an account named "${name}".`) : error;
+      }
+      setAccounts((current) => [...current, data as Account]);
+      setDraft((current) => ({ ...current, accountId: (data as Account).id }));
+      setNewAccountName("");
+      setNewAccountOpen(false);
+      setNotice({ kind: "success", message: `Account "${name}" added.` });
+    } catch (error) {
+      setNotice({ kind: "error", message: `Couldn't add this account: ${safeErrorMessage(error)}` });
     } finally {
       setBusy(false);
     }
@@ -515,13 +628,13 @@ function App() {
             {entriesLoading ? (
               <div className="balance-skeleton skeleton" />
             ) : (
-              <div className={`balance-amount ${latest && latest.amount < 0 ? "is-negative" : ""}`}>
-                {latest && latest.amount < 0 && <span className="minus-sign">−</span>}
+              <div className={`balance-amount ${latest && latest.total < 0 ? "is-negative" : ""}`}>
+                {latest && latest.total < 0 && <span className="minus-sign">−</span>}
                 <span className="currency-sign">₹</span>
                 <span>{latest ? new Intl.NumberFormat("en-IN", {
                   minimumFractionDigits: 2,
                   maximumFractionDigits: 2,
-                }).format(Math.abs(latest.amount)) : "0.00"}</span>
+                }).format(Math.abs(latest.total)) : "0.00"}</span>
               </div>
             )}
             <div className="balance-card-bottom">
@@ -550,6 +663,57 @@ function App() {
               {editing && <button className="edit-cancel-icon" onClick={cancelEdit} aria-label="Cancel edit"><X size={17} /></button>}
             </div>
             <form className="balance-form" onSubmit={(event) => void saveEntry(event)}>
+              <label className="field-label" htmlFor="account">Bank account</label>
+              <div className="account-picker">
+                <select
+                  id="account"
+                  className="form-input"
+                  value={selectedAccountId}
+                  onChange={(event) => setDraft((current) => ({ ...current, accountId: event.target.value }))}
+                  disabled={busy || entriesLoading}
+                >
+                  {accounts.length === 0 && !(editing && editing.account_id === null) && (
+                    <option value="">No accounts yet</option>
+                  )}
+                  {(editing ? editing.account_id === null : false) && <option value="">Unassigned</option>}
+                  {accounts.map((account) => (
+                    <option key={account.id} value={account.id}>{account.name}</option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="account-add-button"
+                  onClick={() => setNewAccountOpen((open) => !open)}
+                  disabled={busy || entriesLoading}
+                  aria-expanded={newAccountOpen}
+                >
+                  {newAccountOpen ? <X size={14} /> : <Plus size={14} />} {newAccountOpen ? "Cancel" : "New"}
+                </button>
+              </div>
+              {newAccountOpen && (
+                <div className="account-new-row">
+                  <input
+                    className="form-input"
+                    type="text"
+                    maxLength={60}
+                    placeholder="e.g. HDFC Savings"
+                    aria-label="New account name"
+                    value={newAccountName}
+                    autoFocus
+                    onChange={(event) => setNewAccountName(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        void createAccount();
+                      }
+                    }}
+                    disabled={busy}
+                  />
+                  <button type="button" className="account-save-button" onClick={() => void createAccount()} disabled={busy || !newAccountName.trim()}>
+                    Add
+                  </button>
+                </div>
+              )}
               <label className="field-label" htmlFor="amount">Your balance</label>
               <div className="amount-input-wrap">
                 <button
@@ -623,11 +787,24 @@ function App() {
           </section>
         </section>
 
+        {accountBalances.length > 0 && (
+          <section className="accounts-strip" aria-label="Balance by account">
+            {accountBalances.map((row) => (
+              <div className="account-chip" key={row.id || "unassigned"}>
+                <span className="account-chip-name">{row.name}</span>
+                <span className={`account-chip-balance ${row.balance !== null && row.balance < 0 ? "negative" : ""}`}>
+                  {row.balance !== null ? formatAmount(row.balance) : "No snapshot yet"}
+                </span>
+              </div>
+            ))}
+          </section>
+        )}
+
         <section className="stats-grid" aria-label="Balance statistics">
           <StatCard
             icon={<Wallet size={16} />}
             label="Previous balance"
-            value={previous ? formatAmount(previous.amount) : "—"}
+            value={previous ? formatAmount(previous.total) : "—"}
             detail={previous ? formatDateTime(previous.recorded_at) : "Add a second snapshot"}
             tint="blue"
             loading={entriesLoading}
@@ -696,6 +873,7 @@ function App() {
                 <AreaChart
                   data={periodEntries.map((entry) => ({
                     ...entry,
+                    accountName: accountLabel(entry.account_id),
                     timestamp: new Date(entry.recorded_at).getTime(),
                   }))}
                   margin={{ top: 22, right: 12, bottom: 0, left: 0 }}
@@ -734,7 +912,7 @@ function App() {
                   />
                   <Area
                     type="monotone"
-                    dataKey="amount"
+                    dataKey="total"
                     name="Balance"
                     stroke="#6b82ee"
                     strokeWidth={2.7}
@@ -744,13 +922,13 @@ function App() {
                     isAnimationActive
                     animationDuration={450}
                   />
-                  {periodEntries.some((entry) => entry.amount < 0) && (
+                  {periodEntries.some((entry) => entry.total < 0) && (
                     <ReferenceLine y={0} stroke="var(--red)" strokeOpacity={0.45} strokeDasharray="3 5" />
                   )}
                   {latest && periodEntries.some((entry) => entry.id === latest.id) && (
                     <ReferenceDot
                       x={new Date(latest.recorded_at).getTime()}
-                      y={latest.amount}
+                      y={latest.total}
                       r={5}
                       fill="#6b82ee"
                       stroke="var(--card-bg)"
@@ -812,6 +990,7 @@ function App() {
               <thead>
                 <tr>
                   <th>DATE &amp; TIME</th>
+                  <th>ACCOUNT</th>
                   <th>BALANCE</th>
                   <th>CHANGE</th>
                   <th>NOTE</th>
@@ -822,12 +1001,12 @@ function App() {
                 {entriesLoading ? (
                   <TableSkeleton />
                 ) : visibleEntries.length === 0 ? (
-                  <tr><td colSpan={5}><EmptyHistory hasHistory={entries.length > 0} filtered={Boolean(query) || historyRange !== "ALL"} /></td></tr>
+                  <tr><td colSpan={6}><EmptyHistory hasHistory={entries.length > 0} filtered={Boolean(query) || historyRange !== "ALL"} /></td></tr>
                 ) : (
                   visibleEntries.map((entry) => {
-                    const index = orderedEntries.findIndex((item) => item.id === entry.id);
-                    const prior = index > 0 ? orderedEntries[index - 1] : null;
-                    const entryChange = prior ? entry.amount - prior.amount : null;
+                    const index = timeline.findIndex((item) => item.id === entry.id);
+                    const prior = index > 0 ? timeline[index - 1] : null;
+                    const entryChange = prior ? entry.total - prior.total : null;
                     return (
                       <tr key={entry.id} className={latest?.id === entry.id ? "latest-row" : ""}>
                         <td>
@@ -837,6 +1016,7 @@ function App() {
                             {latest?.id === entry.id && <span className="latest-tag">LATEST</span>}
                           </div>
                         </td>
+                        <td><span className="account-tag">{accountLabel(entry.account_id)}</span></td>
                         <td><span className={`table-amount ${entry.amount < 0 ? "negative" : ""}`}>{formatAmount(entry.amount)}</span></td>
                         <td>
                           {entryChange === null ? (
@@ -959,7 +1139,10 @@ function ChartTooltip({
   payload,
 }: {
   active?: boolean;
-  payload?: Array<{ value: number; payload: { recorded_at: string; note: string | null } }>;
+  payload?: Array<{
+    value: number;
+    payload: { recorded_at: string; note: string | null; accountName: string; amount: number };
+  }>;
 }) {
   if (!active || !payload?.length) return null;
   const entry = payload[0].payload;
@@ -967,6 +1150,7 @@ function ChartTooltip({
     <div className="chart-tooltip">
       <div className="tooltip-date">{formatDateTime(entry.recorded_at)}</div>
       <div className="tooltip-amount">{formatAmount(payload[0].value)}</div>
+      <div className="tooltip-note">{entry.accountName}: {formatAmount(entry.amount)}</div>
       {entry.note && <div className="tooltip-note">{entry.note}</div>}
     </div>
   );
@@ -998,6 +1182,7 @@ function TableSkeleton() {
       {Array.from({ length: 4 }, (_, index) => (
         <tr key={index} className="skeleton-row">
           <td><span className="skeleton skeleton-cell date-skeleton" /></td>
+          <td><span className="skeleton skeleton-cell note-skeleton" /></td>
           <td><span className="skeleton skeleton-cell amount-skeleton" /></td>
           <td><span className="skeleton skeleton-cell change-skeleton" /></td>
           <td><span className="skeleton skeleton-cell note-skeleton" /></td>
