@@ -147,7 +147,13 @@ function getRangeStart(range: DateRange): number | null {
 }
 
 function safeErrorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : "Something went wrong. Please try again.";
+  if (error instanceof Error) return error.message;
+  // Supabase (PostgREST) errors are plain objects with a `message`, not Error instances.
+  if (typeof error === "object" && error !== null && "message" in error) {
+    const message = (error as { message: unknown }).message;
+    if (typeof message === "string" && message) return message;
+  }
+  return "Something went wrong. Please try again.";
 }
 
 function getDraft(entry?: BalanceEntry): BalanceDraft {
