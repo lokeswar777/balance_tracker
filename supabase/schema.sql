@@ -1,11 +1,16 @@
 create table if not exists public.balance_history (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references auth.users (id) on delete cascade,
-  amount numeric(15, 2) not null check (amount >= 0),
+  amount numeric(15, 2) not null,
   note text check (char_length(note) <= 240),
   recorded_at timestamptz not null default now(),
   created_at timestamptz not null default now()
 );
+
+-- Balances may be negative (e.g. overdrawn accounts). Drop the old
+-- non-negative check on databases created before this was allowed.
+alter table public.balance_history
+  drop constraint if exists balance_history_amount_check;
 
 create index if not exists balance_history_user_recorded_idx
   on public.balance_history (user_id, recorded_at desc, created_at desc, id);

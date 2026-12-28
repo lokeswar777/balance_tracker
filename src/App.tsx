@@ -6,6 +6,7 @@ import {
   CartesianGrid,
   ReferenceDot,
   ResponsiveContainer,
+  ReferenceLine,
   Tooltip,
   XAxis,
   YAxis,
@@ -46,7 +47,7 @@ type BalanceEntry = {
 
 type DateRange = "3D" | "7D" | "30D" | "90D" | "6M" | "1Y" | "ALL";
 type Notice = { kind: "success" | "error"; message: string };
-type BalanceDraft = { amount: string; note: string; recordedAt: string };
+type BalanceDraft = { amount: string; negative: boolean; note: string; recordedAt: string };
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
@@ -133,7 +134,8 @@ function safeErrorMessage(error: unknown): string {
 
 function getDraft(entry?: BalanceEntry): BalanceDraft {
   return {
-    amount: entry ? entry.amount.toFixed(2) : "",
+    amount: entry ? Math.abs(entry.amount).toFixed(2) : "",
+    negative: entry ? entry.amount < 0 : false,
     note: entry?.note ?? "",
     recordedAt: toLocalDateTimeValue(entry ? new Date(entry.recorded_at) : new Date()),
   };
@@ -326,17 +328,17 @@ function App() {
   async function saveEntry(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!supabase || !user || busy) return;
-    const amount = Number(draft.amount);
+    const magnitude = Number(draft.amount);
+    const amount = draft.negative ? -magnitude : magnitude;
     if (
       !draft.amount.trim() ||
       !Number.isFinite(amount) ||
-      amount < 0 ||
-      amount > 9_999_999_999_999.99 ||
+      magnitude > 9_999_999_999_999.99 ||
       !/^\d+(\.\d{1,2})?$/.test(draft.amount.trim())
     ) {
       setNotice({
         kind: "error",
-        message: "Enter a valid balance of ₹0 or more, with up to two decimal places.",
+        message: "Enter a valid balance (negative is fine), with up to two decimal places.",
       });
       return;
     }
@@ -513,12 +515,13 @@ function App() {
             {entriesLoading ? (
               <div className="balance-skeleton skeleton" />
             ) : (
-              <div className="balance-amount">
+              <div className={`balance-amount ${latest && latest.amount < 0 ? "is-negative" : ""}`}>
+                {latest && latest.amount < 0 && <span className="minus-sign">−</span>}
                 <span className="currency-sign">₹</span>
                 <span>{latest ? new Intl.NumberFormat("en-IN", {
                   minimumFractionDigits: 2,
                   maximumFractionDigits: 2,
-                }).format(latest.amount) : "0.00"}</span>
+                }).format(Math.abs(latest.amount)) : "0.00"}</span>
               </div>
             )}
             <div className="balance-card-bottom">
@@ -549,6 +552,17 @@ function App() {
             <form className="balance-form" onSubmit={(event) => void saveEntry(event)}>
               <label className="field-label" htmlFor="amount">Your balance</label>
               <div className="amount-input-wrap">
+                <button
+                  type="button"
+                  className={`amount-sign-toggle ${draft.negative ? "is-negative" : ""}`}
+                  onClick={() => setDraft((current) => ({ ...current, negative: !current.negative }))}
+                  aria-label={draft.negative ? "Balance is negative; make it positive" : "Balance is positive; make it negative"}
+                  aria-pressed={draft.negative}
+                  title="Toggle positive / negative balance"
+                  disabled={busy || entriesLoading}
+                >
+                  {draft.negative ? "−" : "+"}
+                </button>
                 <span className="amount-input-symbol">₹</span>
                 <input
                   id="amount"
@@ -560,7 +574,14 @@ function App() {
                   step="0.01"
                   placeholder="0.00"
                   value={draft.amount}
-                  onChange={(event) => setDraft((current) => ({ ...current, amount: event.target.value }))}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setDraft((current) =>
+                      value.startsWith("-")
+                        ? { ...current, amount: value.slice(1), negative: true }
+                        : { ...current, amount: value },
+                    );
+                  }}
                   required
                   disabled={busy || entriesLoading}
                 />
@@ -723,6 +744,9 @@ function App() {
                     isAnimationActive
                     animationDuration={450}
                   />
+                  {periodEntries.some((entry) => entry.amount < 0) && (
+                    <ReferenceLine y={0} stroke="var(--red)" strokeOpacity={0.45} strokeDasharray="3 5" />
+                  )}
                   {latest && periodEntries.some((entry) => entry.id === latest.id) && (
                     <ReferenceDot
                       x={new Date(latest.recorded_at).getTime()}
@@ -813,7 +837,7 @@ function App() {
                             {latest?.id === entry.id && <span className="latest-tag">LATEST</span>}
                           </div>
                         </td>
-                        <td><span className="table-amount">{formatAmount(entry.amount)}</span></td>
+                        <td><span className={`table-amount ${entry.amount < 0 ? "negative" : ""}`}>{formatAmount(entry.amount)}</span></td>
                         <td>
                           {entryChange === null ? (
                             <span className="no-change">—</span>

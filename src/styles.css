@@ -306,6 +306,11 @@ button:focus-visible, input:focus-visible, a:focus-visible {
 .field-label > span { color: var(--text-muted); font-size: 9px; font-weight: 450; }
 .amount-input-wrap { display: flex; align-items: center; height: 40px; margin-bottom: 11px; padding: 0 11px; border: 1px solid var(--border-strong); border-radius: 9px; background: var(--card-bg); transition: border-color 140ms, box-shadow 140ms; }
 .amount-input-wrap:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(106,125,236,.1); }
+.amount-sign-toggle { display: inline-grid; place-items: center; width: 24px; height: 24px; margin-right: 8px; padding: 0; border: 1px solid var(--border-strong); border-radius: 6px; background: transparent; color: var(--accent); font: 700 15px/1 "Manrope", sans-serif; cursor: pointer; transition: background 140ms, color 140ms, border-color 140ms; }
+.amount-sign-toggle:hover:not(:disabled) { border-color: var(--accent); }
+.amount-sign-toggle.is-negative { border-color: var(--red); color: var(--red); }
+.amount-sign-toggle:disabled { cursor: not-allowed; opacity: .6; }
+.balance-amount .minus-sign { margin-right: 4px; color: #ffd1d5; }
 .amount-input-symbol { margin-right: 8px; color: var(--accent); font-size: 15px; font-weight: 650; }
 .amount-input { width: 100%; height: 100%; border: 0; outline: 0; background: transparent; color: var(--text); font: 650 16px/1 "Manrope", sans-serif; letter-spacing: -.3px; }
 .amount-input:focus-visible { outline: 0; }
