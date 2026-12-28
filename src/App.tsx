@@ -173,6 +173,8 @@ function App() {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [newAccountOpen, setNewAccountOpen] = useState(false);
   const [newAccountName, setNewAccountName] = useState("");
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState("");
   const [entriesLoading, setEntriesLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [range, setRange] = useState<DateRange>("30D");
@@ -507,6 +509,71 @@ function App() {
     }
   }
 
+  async function renameAccount(account: Account) {
+    if (!supabase || !user || busy) return;
+    const name = renameValue.trim().replace(/\s+/g, " ");
+    if (!name || name.length > 60) {
+      setNotice({ kind: "error", message: "Give the account a name of up to 60 characters." });
+      return;
+    }
+    if (name === account.name) {
+      setRenamingId(null);
+      return;
+    }
+    setBusy(true);
+    setNotice(null);
+    try {
+      const { error } = await supabase
+        .from("accounts")
+        .update({ name })
+        .eq("id", account.id)
+        .eq("user_id", user.id)
+        .select("id")
+        .single();
+      if (error) {
+        throw error.code === "23505" ? new Error(`You already have an account named "${name}".`) : error;
+      }
+      setAccounts((current) => current.map((item) => (item.id === account.id ? { ...item, name } : item)));
+      setRenamingId(null);
+      setNotice({ kind: "success", message: `Account renamed to "${name}".` });
+    } catch (error) {
+      setNotice({ kind: "error", message: `Couldn't rename this account: ${safeErrorMessage(error)}` });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteAccount(account: Account) {
+    if (!supabase || !user || busy) return;
+    const entryCount = entries.filter((entry) => entry.account_id === account.id).length;
+    const warning = entryCount
+      ? `Delete "${account.name}" and its ${entryCount} balance ${entryCount === 1 ? "entry" : "entries"}? Your total balance and history will be recalculated. This cannot be undone.`
+      : `Delete "${account.name}"? This cannot be undone.`;
+    if (!window.confirm(warning)) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const { error } = await supabase
+        .from("accounts")
+        .delete()
+        .eq("id", account.id)
+        .eq("user_id", user.id)
+        .select("id")
+        .single();
+      if (error) throw error;
+      setAccounts((current) => current.filter((item) => item.id !== account.id));
+      setEntries((current) => current.filter((entry) => entry.account_id !== account.id));
+      setDraft((current) => (current.accountId === account.id ? { ...current, accountId: null } : current));
+      if (editing?.account_id === account.id) cancelEdit();
+      if (renamingId === account.id) setRenamingId(null);
+      setNotice({ kind: "success", message: `Account "${account.name}" deleted.` });
+    } catch (error) {
+      setNotice({ kind: "error", message: `Couldn't delete this account: ${safeErrorMessage(error)}` });
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function beginEdit(entry: BalanceEntry) {
     if (!window.confirm("Edit this historical balance entry? Your balance history will be recalculated.")) {
       return;
@@ -795,14 +862,67 @@ function App() {
 
         {accountBalances.length > 0 && (
           <section className="accounts-strip" aria-label="Balance by account">
-            {accountBalances.map((row) => (
+            {accountBalances.map((row) => {
+              const account = accounts.find((item) => item.id === row.id);
+              const renaming = account !== undefined && renamingId === account.id;
+              return (
               <div className="account-chip" key={row.id || "unassigned"}>
-                <span className="account-chip-name">{row.name}</span>
+                {renaming ? (
+                  <div className="account-rename-row">
+                    <input
+                      className="form-input"
+                      type="text"
+                      maxLength={60}
+                      aria-label={`New name for ${account.name}`}
+                      value={renameValue}
+                      autoFocus
+                      onChange={(event) => setRenameValue(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                          event.preventDefault();
+                          void renameAccount(account);
+                        }
+                        if (event.key === "Escape") setRenamingId(null);
+                      }}
+                      disabled={busy}
+                    />
+                    <button type="button" className="account-icon-button" title="Save name" aria-label="Save name" onClick={() => void renameAccount(account)} disabled={busy || !renameValue.trim()}><Check size={14} /></button>
+                    <button type="button" className="account-icon-button" title="Cancel" aria-label="Cancel rename" onClick={() => setRenamingId(null)} disabled={busy}><X size={14} /></button>
+                  </div>
+                ) : (
+                  <div className="account-chip-head">
+                    <span className="account-chip-name">{row.name}</span>
+                    {account && (
+                      <span className="account-chip-actions">
+                        <button
+                          type="button"
+                          className="account-icon-button"
+                          title="Rename account"
+                          aria-label={`Rename ${account.name}`}
+                          onClick={() => {
+                            setRenamingId(account.id);
+                            setRenameValue(account.name);
+                          }}
+                          disabled={busy}
+                        ><Pencil size={13} /></button>
+                        <button
+                          type="button"
+                          className="account-icon-button danger"
+                          title="Delete account"
+                          aria-label={`Delete ${account.name}`}
+                          onClick={() => void deleteAccount(account)}
+                          disabled={busy}
+                        ><Trash2 size={13} /></button>
+                      </span>
+                    )}
+                  </div>
+                )}
                 <span className={`account-chip-balance ${row.balance !== null && row.balance < 0 ? "negative" : ""}`}>
                   {row.balance !== null ? formatAmount(row.balance) : "No snapshot yet"}
                 </span>
               </div>
-            ))}
+              );
+            })}
           </section>
         )}
 

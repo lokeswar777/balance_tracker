@@ -1094,3 +1094,11 @@ button:focus-visible, input:focus-visible, a:focus-visible, select:focus-visible
 .account-chip-balance { color: var(--text); font-size: 15px; font-weight: 650; }
 .account-chip-balance.negative { color: var(--red); }
 .account-tag { display: inline-block; padding: 3px 8px; border-radius: 999px; background: var(--accent-pale); color: var(--accent-dark); font-size: 11px; font-weight: 600; white-space: nowrap; }
+.account-chip-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.account-chip-actions { display: inline-flex; gap: 4px; }
+.account-icon-button { display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--text-muted); cursor: pointer; transition: background 140ms, color 140ms; }
+.account-icon-button:hover:not(:disabled) { background: var(--accent-pale); color: var(--accent-dark); }
+.account-icon-button.danger:hover:not(:disabled) { background: rgba(229, 72, 77, .12); color: var(--red); }
+.account-icon-button:disabled { cursor: not-allowed; opacity: .5; }
+.account-rename-row { display: flex; align-items: center; gap: 4px; }
+.account-rename-row .form-input { flex: 1; min-width: 0; height: 28px; padding: 0 8px; font-size: 12px; }
